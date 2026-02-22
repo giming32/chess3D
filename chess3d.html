@@ -215,10 +215,14 @@ let _pm = 'pve', _pd = 'medium', _pc = W;
 let sqMeshes = [];
 
 // ── Bootstrap ────────────────────────────────────────────────────────────────
+let _initAttempts = 0;
 let tryInit = setInterval(() => {
   if (typeof THREE !== 'undefined' && typeof THREE.OrbitControls !== 'undefined') {
     clearInterval(tryInit);
     init();
+  } else if (++_initAttempts > 200) { // 10 s timeout
+    clearInterval(tryInit);
+    document.body.innerHTML = '<div style="color:#e2c275;font-family:sans-serif;padding:40px;font-size:1.2rem;">Failed to load Three.js. Please check your internet connection and reload.</div>';
   }
 }, 50);
 
@@ -620,7 +624,7 @@ function leavesInCheck(move) {
   const origTR = board[tr][tc];
   board[fr][fc] = null;
   board[tr][tc] = piece;
-  const pr = piece.row, pc2 = piece.col;
+  const savedRow = piece.row, savedCol = piece.col;
   piece.row = tr; piece.col = tc;
 
   const removed = [];
@@ -643,7 +647,7 @@ function leavesInCheck(move) {
   // Restore
   board[fr][fc] = origFR;
   board[tr][tc] = origTR;
-  piece.row = pr; piece.col = pc2;
+  piece.row = savedRow; piece.col = savedCol;
   removed.forEach(p => pieces.push(p));
   if (ep && epPawn) board[fr][tc] = epPawn;
   if (rk) { board[br][rkNC] = null; board[br][rkOC] = rk; rk.col = rkOC; }
@@ -1077,6 +1081,10 @@ function aiUndo(move, st) {
   if (rk) { board[br][rkNC] = null; board[br][rkOC] = rk; rk.col = rkOC; }
 }
 
+function captureExtension(st) {
+  return st.origTR && PVAL[st.origTR.type] >= 500 ? 1 : 0;
+}
+
 function alphaBeta(depth, alpha, beta, maxing) {
   if (depth === 0) return evaluate();
   const color = maxing ? W : B;
@@ -1091,7 +1099,7 @@ function alphaBeta(depth, alpha, beta, maxing) {
     let best = -Infinity;
     for (const m of moves) {
       const st = aiApply(m);
-      const ext = st.origTR && PVAL[st.origTR.type] >= 500 ? 1 : 0;
+      const ext = captureExtension(st);
       const s = alphaBeta(depth - 1 + ext, alpha, beta, false);
       aiUndo(m, st);
       if (s > best) best = s;
@@ -1103,7 +1111,7 @@ function alphaBeta(depth, alpha, beta, maxing) {
     let best = Infinity;
     for (const m of moves) {
       const st = aiApply(m);
-      const ext = st.origTR && PVAL[st.origTR.type] >= 500 ? 1 : 0;
+      const ext = captureExtension(st);
       const s = alphaBeta(depth - 1 + ext, alpha, beta, true);
       aiUndo(m, st);
       if (s < best) best = s;
@@ -1153,11 +1161,11 @@ function playSound(type) {
     if (audioCtx.state === 'suspended') audioCtx.resume();
     const t = audioCtx.currentTime;
 
-    const beep = (freq, type2, gain, dur, freqEnd) => {
+    const beep = (freq, waveType, gain, dur, freqEnd) => {
       const o = audioCtx.createOscillator();
       const g = audioCtx.createGain();
       o.connect(g); g.connect(audioCtx.destination);
-      o.type = type2 || 'sine';
+      o.type = waveType || 'sine';
       o.frequency.setValueAtTime(freq, t);
       if (freqEnd) o.frequency.exponentialRampToValueAtTime(freqEnd, t + dur);
       g.gain.setValueAtTime(gain, t);
@@ -1229,41 +1237,40 @@ function updateActive() {
 function showModal(id) { document.getElementById(id).classList.remove('sh'); }
 function hideModal(id) { document.getElementById(id).classList.add('sh'); }
 
+function diffToId(d) {
+  return { easy: 'dbEasy', medium: 'dbMed', hard: 'dbHard' }[d] || 'dbMed';
+}
+
 function openMenu() {
   _pm = gameMode; _pd = aiDiff; _pc = playerColor;
-  sel2('mbPvE', 'mbPvP', gameMode === 'pve' ? 'mbPvE' : 'mbPvP');
-  sel2('dbEasy', 'dbMed', aiDiff === 'easy' ? 'dbEasy' : aiDiff === 'medium' ? 'dbMed' : 'dbHard');
-  sel2('cbW', 'cbB', playerColor === W ? 'cbW' : 'cbB');
+  setSel(['mbPvE', 'mbPvP'], gameMode === 'pve' ? 'mbPvE' : 'mbPvP');
+  setSel(['dbEasy', 'dbMed', 'dbHard'], diffToId(aiDiff));
+  setSel(['cbW', 'cbB'], playerColor === W ? 'cbW' : 'cbB');
   document.getElementById('diffrow').style.display = _pm === 'pve' ? '' : 'none';
   document.getElementById('colorow').style.display = _pm === 'pve' ? '' : 'none';
   showModal('menumod');
 }
 
-function sel2(a, b, which) {
-  [a, b].forEach(id => document.getElementById(id)?.classList.remove('sel'));
-  // also handle 3rd option
-  ['dbEasy','dbMed','dbHard'].forEach(id => document.getElementById(id)?.classList.remove('sel'));
-  document.getElementById(which)?.classList.add('sel');
+function setSel(ids, activeId) {
+  ids.forEach(id => document.getElementById(id)?.classList.remove('sel'));
+  document.getElementById(activeId)?.classList.add('sel');
 }
 
 function closeMenu() { hideModal('menumod'); }
 
 function smMode(m) {
   _pm = m;
-  ['mbPvE','mbPvP'].forEach(id => document.getElementById(id).classList.remove('sel'));
-  document.getElementById(m === 'pve' ? 'mbPvE' : 'mbPvP').classList.add('sel');
+  setSel(['mbPvE', 'mbPvP'], m === 'pve' ? 'mbPvE' : 'mbPvP');
   document.getElementById('diffrow').style.display = m === 'pve' ? '' : 'none';
   document.getElementById('colorow').style.display = m === 'pve' ? '' : 'none';
 }
 function smDiff(d) {
   _pd = d;
-  ['dbEasy','dbMed','dbHard'].forEach(id => document.getElementById(id).classList.remove('sel'));
-  document.getElementById(d === 'easy' ? 'dbEasy' : d === 'medium' ? 'dbMed' : 'dbHard').classList.add('sel');
+  setSel(['dbEasy', 'dbMed', 'dbHard'], diffToId(d));
 }
 function smColor(c) {
   _pc = c;
-  ['cbW','cbB'].forEach(id => document.getElementById(id).classList.remove('sel'));
-  document.getElementById(c === W ? 'cbW' : 'cbB').classList.add('sel');
+  setSel(['cbW', 'cbB'], c === 'white' ? 'cbW' : 'cbB');
 }
 
 function applySettings() {
